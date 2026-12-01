@@ -11,7 +11,7 @@ import React, {
 import { useSession } from "next-auth/react";
 import { usePathname, useRouter } from "next/navigation";
 import { LiveKitRoom } from "@livekit/components-react";
-import { Room, RoomEvent, DisconnectReason } from "livekit-client";
+import { Room, RoomEvent, DisconnectReason, VideoPresets, ScreenSharePresets } from "livekit-client";
 import { toast } from "sonner";
 import { MiniPlayer } from "./MiniPlayer";
 import { streamSFX } from "@/lib/soundEffects";
@@ -272,8 +272,27 @@ export function LiveMeetingProvider({
         const data = await res.json();
         const lkUrl = data.livekitUrl || process.env.NEXT_PUBLIC_LIVEKIT_URL || "wss://demo.livekit.cloud";
 
-        // Create Room client-side and assign synchronously before setting token
-        const room = new Room();
+        // Create Room client-side with high-clarity screen share & adaptive streaming options
+        const room = new Room({
+          adaptiveStream: true,
+          dynacast: true,
+          videoCaptureDefaults: {
+            resolution: VideoPresets.h720.resolution,
+          },
+          publishDefaults: {
+            simulcast: true,
+            videoCodec: "vp8",
+            degradationPreference: "maintain-resolution",
+            screenShareEncoding: {
+              maxBitrate: 4_000_000, // 4 Mbps for crisp trading charts & text
+              maxFramerate: 30,
+              priority: "high",
+            },
+            screenShareSimulcastLayers: [
+              ScreenSharePresets.h720fps15,
+            ],
+          },
+        });
         roomRef.current = room;
 
         const handleDisconnected = (reason?: DisconnectReason) => {
@@ -294,8 +313,11 @@ export function LiveMeetingProvider({
           // Identify participant in arguments safely
           const participant = arg1?.identity ? arg1 : (arg2?.identity ? arg2 : null);
           if (participant && participant.identity === room.localParticipant.identity) {
-            const canShareScreen = participant.permissions?.canPublishSources?.includes("screen_share") || false;
-            setIsHostOrCoHost(canShareScreen || room.localParticipant.identity === sess.host.toString());
+            const sources = participant.permissions?.canPublishSources || [];
+            const canShareScreen =
+              sources.includes("screen_share") || sources.includes(3);
+            const hostId = (sess.host?._id || sess.host)?.toString();
+            setIsHostOrCoHost(canShareScreen || room.localParticipant.identity === hostId);
           }
         };
 
@@ -441,6 +463,9 @@ export function LiveMeetingProvider({
       {roomRef.current && livekitToken ? (
         <LiveKitRoom
           room={roomRef.current}
+          serverUrl={undefined}
+          token={undefined}
+          connect={false}
           data-lk-theme="default"
         >
           {children}

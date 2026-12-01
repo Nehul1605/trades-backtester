@@ -170,6 +170,11 @@ export function LiveMarketStage({
   useEffect(() => {
     if (!room) return;
     const triggerRefresh = () => {
+      if (localParticipant) {
+        setIsMicOn(localParticipant.isMicrophoneEnabled);
+        setIsCamOn(localParticipant.isCameraEnabled);
+        setIsScreenSharing(localParticipant.isScreenShareEnabled);
+      }
       setRefreshCounter((prev) => prev + 1);
     };
 
@@ -177,6 +182,8 @@ export function LiveMarketStage({
     room.on("trackUnmuted", triggerRefresh);
     room.on("trackSubscribed", triggerRefresh);
     room.on("trackUnsubscribed", triggerRefresh);
+    room.on("localTrackPublished", triggerRefresh);
+    room.on("localTrackUnpublished", triggerRefresh);
     room.on("participantConnected", triggerRefresh);
     room.on("participantDisconnected", triggerRefresh);
 
@@ -185,10 +192,12 @@ export function LiveMarketStage({
       room.off("trackUnmuted", triggerRefresh);
       room.off("trackSubscribed", triggerRefresh);
       room.off("trackUnsubscribed", triggerRefresh);
+      room.off("localTrackPublished", triggerRefresh);
+      room.off("localTrackUnpublished", triggerRefresh);
       room.off("participantConnected", triggerRefresh);
       room.off("participantDisconnected", triggerRefresh);
     };
-  }, [room]);
+  }, [room, localParticipant]);
 
   // Synchronize per-participant voice volumes to LiveKit WebRTC Audio Tracks
   useEffect(() => {
@@ -487,16 +496,22 @@ export function LiveMarketStage({
         selfBrowserSurface: "include",
         surfaceSwitching: "include",
         systemAudio: "include",
+        contentHint: "detail",
       });
-      setIsScreenSharing(nextState);
-      if (nextState) {
+      const actualState = localParticipant.isScreenShareEnabled;
+      setIsScreenSharing(actualState);
+      if (actualState) {
         streamSFX.playScreenShareStartSound();
+        toast.success("Screen Share Started");
       } else {
         streamSFX.playScreenShareStopSound();
+        toast.success("Screen Share Stopped");
       }
-      toast.success(nextState ? "Screen Share Started" : "Screen Share Stopped");
     } catch (err: any) {
-      toast.error("Failed to toggle screen share: " + (err.message || err));
+      setIsScreenSharing(localParticipant.isScreenShareEnabled);
+      if (err?.name !== "NotAllowedError") {
+        toast.error("Failed to toggle screen share: " + (err.message || err));
+      }
     }
   };
 
