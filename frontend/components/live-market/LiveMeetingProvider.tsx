@@ -462,10 +462,7 @@ export function LiveMeetingProvider({
     <LiveMeetingContext.Provider value={contextValue}>
       {roomRef.current && livekitToken ? (
         <LiveKitRoom
-          room={roomRef.current}
-          serverUrl={undefined}
-          token={undefined}
-          connect={false}
+          {...({ room: roomRef.current } as any)}
           data-lk-theme="default"
         >
           {children}
