@@ -13,9 +13,9 @@ export default async function DashboardPage() {
   const userId = session.user.id;
 
   return (
-    <div className="flex h-full flex-col bg-background">
+    <div className="flex h-full w-full min-w-0 max-w-full flex-col bg-background">
       <PnlSyncProvider />
-      <main className="flex-1 p-4 md:p-6 lg:p-8 overflow-auto">
+      <main className="flex-1 w-full min-w-0 p-4 md:p-6 lg:p-8 overflow-x-hidden overflow-y-auto">
         <div className="mx-auto max-w-7xl space-y-6">
           <div>
             <h1 className="text-3xl font-black uppercase tracking-wider text-gold-gradient">

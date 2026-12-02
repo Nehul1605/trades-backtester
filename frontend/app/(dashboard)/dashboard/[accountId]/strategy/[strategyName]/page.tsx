@@ -29,8 +29,8 @@ export default async function StrategyPage({ params }: StrategyPageProps) {
   const trades = await getTradesForAccount(accountId);
 
   return (
-    <div className="flex h-full flex-col bg-background">
-      <main className="flex-1 overflow-auto">
+    <div className="flex h-full w-full min-w-0 max-w-full flex-col bg-background">
+      <main className="flex-1 w-full min-w-0 overflow-x-hidden overflow-y-auto">
         <StrategyDetailsView
           account={account}
           trades={trades}

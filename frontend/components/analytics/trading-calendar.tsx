@@ -192,12 +192,12 @@ export function TradingCalendar({ initialTrades }: TradingCalendarProps) {
           </div>
         </CardHeader>
         
-        <CardContent className="flex-grow pb-8 pt-6">
-          <div className="grid grid-cols-7 gap-3 h-full">
+        <CardContent className="flex-grow pb-6 sm:pb-8 pt-4 sm:pt-6 px-2.5 sm:px-6">
+          <div className="grid grid-cols-7 gap-1 sm:gap-2 md:gap-3 h-full">
             {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day) => (
               <div
                 key={day}
-                className="text-center text-[10px] font-black uppercase text-muted-foreground/60 pb-3 tracking-widest border-b border-border/10"
+                className="text-center text-[9px] sm:text-[10px] font-black uppercase text-muted-foreground/60 pb-2 sm:pb-3 tracking-wider sm:tracking-widest border-b border-border/10"
               >
                 {day}
               </div>
@@ -211,7 +211,7 @@ export function TradingCalendar({ initialTrades }: TradingCalendarProps) {
                   }
                 }}
                 className={cn(
-                  "min-h-[90px] rounded-xl border flex flex-col items-center justify-center relative transition-all duration-300 group",
+                  "min-h-[56px] sm:min-h-[76px] md:min-h-[90px] rounded-lg sm:rounded-xl border flex flex-col items-center justify-center relative transition-all duration-300 group overflow-hidden",
                   !day 
                     ? "bg-transparent border-transparent cursor-default" 
                     : cn(
@@ -236,13 +236,13 @@ export function TradingCalendar({ initialTrades }: TradingCalendarProps) {
               >
                 {day && (
                   <>
-                    <span className="text-[10px] font-black absolute top-2 left-2.5 text-muted-foreground/80 group-hover:text-primary transition-colors">
+                    <span className="text-[9px] sm:text-[10px] font-black absolute top-1 left-1 sm:top-2 sm:left-2.5 text-muted-foreground/80 group-hover:text-primary transition-colors">
                       {day.day}
                     </span>
-                    <div className="flex flex-col items-center gap-1">
+                    <div className="flex flex-col items-center gap-0.5 sm:gap-1 px-0.5">
                       <span
                         className={cn(
-                          "text-sm font-black tracking-tighter",
+                          "text-[10px] sm:text-xs md:text-sm font-black tracking-tighter truncate max-w-full",
                           day.pnl > 0 ? "text-emerald-500" : day.pnl < 0 ? "text-rose-500" : "text-muted-foreground/10"
                         )}
                       >
@@ -251,12 +251,12 @@ export function TradingCalendar({ initialTrades }: TradingCalendarProps) {
                           : "—"}
                       </span>
                       {day.pnl !== 0 && (
-                        <div className={cn("h-1 w-6 rounded-full", day.pnl > 0 ? "bg-emerald-500/30" : "bg-rose-500/30")} />
+                        <div className={cn("h-0.5 sm:h-1 w-4 sm:w-6 rounded-full", day.pnl > 0 ? "bg-emerald-500/30" : "bg-rose-500/30")} />
                       )}
                     </div>
                     {day.trades.length > 0 && (
-                      <span className="absolute bottom-1.5 right-2 text-[8px] font-bold text-muted-foreground/90 uppercase">
-                        {day.trades.length} {day.trades.length === 1 ? "Trade" : "Trades"}
+                      <span className="absolute bottom-0.5 right-1 sm:bottom-1.5 sm:right-2 text-[7px] sm:text-[8px] font-bold text-muted-foreground/90 uppercase">
+                        {day.trades.length}<span className="hidden sm:inline"> {day.trades.length === 1 ? "Trade" : "Trades"}</span><span className="sm:hidden">T</span>
                       </span>
                     )}
                   </>

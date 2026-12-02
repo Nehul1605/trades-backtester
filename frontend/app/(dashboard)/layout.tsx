@@ -72,7 +72,7 @@ export default async function DashboardLayout({
             />
             <Suspense fallback={null}>
               <DashboardContentGuard isLocked={isLocked} statusData={statusData}>
-                <div className="w-full min-w-0 max-w-full flex-1">
+                <div className="w-full min-w-0 max-w-full flex-1 overflow-x-hidden">
                   {children}
                 </div>
               </DashboardContentGuard>

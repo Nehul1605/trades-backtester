@@ -28,6 +28,12 @@ export async function sendEmail({ to, subject, text, html, reply_to }) {
     return { skipped: true, reason: "API key missing" };
   }
 
+  const normalizedTo = String(to || "").trim().toLowerCase();
+  const reservedTestDomains = ["@example.com", "@example.org", "@example.net", "@test.com"];
+  if (!normalizedTo || reservedTestDomains.some((domain) => normalizedTo.endsWith(domain))) {
+    return { skipped: true, reason: "Reserved test email domain" };
+  }
+
   try {
     const emailPayload = {
       from: fromEmail,

@@ -94,7 +94,7 @@ export default function AIInsightsComingSoon() {
   }
 
   return (
-    <div className="flex flex-col items-center justify-center min-h-[80vh] px-4 overflow-hidden relative">
+    <div className="flex flex-col items-center justify-center min-h-[80vh] w-full max-w-full px-4 overflow-hidden relative">
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-primary/5 rounded-full blur-[120px] -z-10" />
       <div className="absolute bottom-1/4 left-1/4 w-[300px] h-[300px] bg-purple-500/5 rounded-full blur-[100px] -z-10" />
 
@@ -106,7 +106,7 @@ export default function AIInsightsComingSoon() {
       </div>
 
       <div className="text-center max-w-2xl space-y-6">
-        <h1 className="text-6xl md:text-7xl font-black tracking-tighter uppercase italic">
+        <h1 className="text-4xl sm:text-6xl md:text-7xl font-black tracking-tighter uppercase italic">
           AI <span className="text-primary not-italic">Insights</span>
         </h1>
         <p className="text-muted-foreground text-sm md:text-base font-medium max-w-md mx-auto leading-relaxed">

@@ -38,6 +38,8 @@ import {
   Send,
   Crown,
   Share2,
+  MoreVertical,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -83,6 +85,9 @@ export function LiveMarketStage({
   const [isCamLoading, setIsCamLoading] = useState(false);
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [showSidebar, setShowSidebar] = useState(true);
+  const [mobilePanel, setMobilePanel] = useState<"none" | "chat" | "participants">("none");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [activeTab, setActiveTab] = useState<"chat" | "participants">("chat");
 
   const toggleTab = (tab: "chat" | "participants") => {
@@ -94,6 +99,19 @@ export function LiveMarketStage({
     }
   };
 
+  const toggleMobilePanel = (panel: "chat" | "participants") => {
+    setMobilePanel((prev) => {
+      if (prev === panel) {
+        return "none";
+      }
+      setActiveTab(panel);
+      if (panel === "chat") {
+        setUnreadChatCount(0);
+      }
+      return panel;
+    });
+  };
+
   const { data: session } = useSession();
   const userToken = (session?.user as any)?.accessToken;
 
@@ -101,6 +119,8 @@ export function LiveMarketStage({
   const [messages, setMessages] = useState<Array<{ messageId?: string; sender: string; text: string; time: string }>>([]);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const seenMessageIdsRef = useRef<Set<string>>(new Set());
+  const prevMsgCountRef = useRef(0);
+  const initialHistoryLoadedRef = useRef(false);
 
   // Per-participant voice volume state (10% to 100% scale)
   const [userVolumes, setUserVolumes] = useState<Record<string, number>>(() => {
@@ -114,14 +134,26 @@ export function LiveMarketStage({
   });
 
   const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    const viewport = messagesEndRef.current?.closest(
+      "[data-radix-scroll-area-viewport]"
+    ) as HTMLElement | null;
+    if (viewport) {
+      viewport.scrollTop = viewport.scrollHeight;
+    }
   };
 
   useEffect(() => {
     if (activeTab === "chat") {
       scrollToBottom();
     }
-  }, [messages, activeTab]);
+    if (initialHistoryLoadedRef.current && messages.length > prevMsgCountRef.current) {
+      const diff = messages.length - prevMsgCountRef.current;
+      if (mobilePanel !== "chat") {
+        setUnreadChatCount((c) => c + diff);
+      }
+    }
+    prevMsgCountRef.current = messages.length;
+  }, [messages, activeTab, mobilePanel]);
 
   const [refreshCounter, setRefreshCounter] = useState(0);
 
@@ -148,9 +180,14 @@ export function LiveMarketStage({
               time: m.time || new Date(m.createdAt || Date.now()).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
             });
           });
+          prevMsgCountRef.current = formatted.length;
+          initialHistoryLoadedRef.current = true;
           setMessages(formatted);
+        } else {
+          initialHistoryLoadedRef.current = true;
         }
       } catch (err) {
+        initialHistoryLoadedRef.current = true;
         console.error("Failed to load live chat history:", err);
       }
     };
@@ -180,6 +217,8 @@ export function LiveMarketStage({
 
     room.on("trackMuted", triggerRefresh);
     room.on("trackUnmuted", triggerRefresh);
+    room.on("trackPublished", triggerRefresh);
+    room.on("trackUnpublished", triggerRefresh);
     room.on("trackSubscribed", triggerRefresh);
     room.on("trackUnsubscribed", triggerRefresh);
     room.on("localTrackPublished", triggerRefresh);
@@ -190,6 +229,8 @@ export function LiveMarketStage({
     return () => {
       room.off("trackMuted", triggerRefresh);
       room.off("trackUnmuted", triggerRefresh);
+      room.off("trackPublished", triggerRefresh);
+      room.off("trackUnpublished", triggerRefresh);
       room.off("trackSubscribed", triggerRefresh);
       room.off("trackUnsubscribed", triggerRefresh);
       room.off("localTrackPublished", triggerRefresh);
@@ -198,6 +239,22 @@ export function LiveMarketStage({
       room.off("participantDisconnected", triggerRefresh);
     };
   }, [room, localParticipant]);
+
+  // Ensure remote Screen Share tracks stay subscribed & enabled (fixes mobile Chrome video pause/black screen)
+  useEffect(() => {
+    remoteParticipants.forEach((p) => {
+      p.trackPublications.forEach((pub) => {
+        if (pub.source === Track.Source.ScreenShare) {
+          if (!pub.isSubscribed) {
+            pub.setSubscribed(true);
+          }
+          if (!pub.isEnabled) {
+            pub.setEnabled(true);
+          }
+        }
+      });
+    });
+  }, [remoteParticipants, refreshCounter]);
 
   // Synchronize per-participant voice volumes to LiveKit WebRTC Audio Tracks
   useEffect(() => {
@@ -517,58 +574,99 @@ export function LiveMarketStage({
 
   const isLive = sessionData?.status === "live";
 
-  // Fullscreen toggle
+  const [isPseudoFullscreen, setIsPseudoFullscreen] = useState(false);
+
+  // Fullscreen toggle with CSS fallback for mobile browsers (iOS / Android Chrome)
   const toggleFullscreen = async () => {
     try {
-      if (!document.fullscreenElement) {
-        await stageRef.current?.requestFullscreen();
+      if (!document.fullscreenElement && !isPseudoFullscreen) {
+        if (stageRef.current?.requestFullscreen) {
+          try {
+            await stageRef.current.requestFullscreen();
+            setIsFullscreen(true);
+            return;
+          } catch {
+            // Fallback to CSS fullscreen on browsers that block element fullscreen
+          }
+        }
+        setIsPseudoFullscreen(true);
         setIsFullscreen(true);
       } else {
-        await document.exitFullscreen();
+        if (document.fullscreenElement) {
+          await document.exitFullscreen();
+        }
+        setIsPseudoFullscreen(false);
         setIsFullscreen(false);
       }
     } catch (err) {
-      console.error("Fullscreen toggle failed:", err);
+      setIsPseudoFullscreen((prev) => {
+        const next = !prev;
+        setIsFullscreen(next);
+        return next;
+      });
     }
   };
 
   // Listen for fullscreen exit via Escape
   useEffect(() => {
     const handleFSChange = () => {
-      setIsFullscreen(!!document.fullscreenElement);
+      if (!document.fullscreenElement && !isPseudoFullscreen) {
+        setIsFullscreen(false);
+      } else if (document.fullscreenElement) {
+        setIsFullscreen(true);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && isPseudoFullscreen) {
+        setIsPseudoFullscreen(false);
+        setIsFullscreen(false);
+      }
     };
     document.addEventListener("fullscreenchange", handleFSChange);
-    return () => document.removeEventListener("fullscreenchange", handleFSChange);
-  }, []);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("fullscreenchange", handleFSChange);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isPseudoFullscreen]);
+
+  const latestMessage = messages.length > 0 ? messages[messages.length - 1] : null;
 
   return (
-    <div ref={stageRef} className="flex flex-col lg:flex-row gap-4 w-full lg:h-[780px] h-auto bg-card/60 backdrop-blur-xl border border-border/60 rounded-2xl p-4 lg:overflow-hidden overflow-visible relative shadow-2xl">
+    <div
+      ref={stageRef}
+      className={
+        isPseudoFullscreen
+          ? "fixed inset-0 z-[9998] flex flex-col lg:flex-row gap-3 lg:gap-4 w-screen h-[100dvh] bg-background p-2 sm:p-4 overflow-y-auto overflow-x-hidden"
+          : "flex flex-col lg:flex-row gap-3 lg:gap-4 w-full min-w-0 max-w-full lg:h-[780px] h-auto bg-card/60 backdrop-blur-xl border border-border/60 rounded-2xl p-2 sm:p-4 overflow-hidden relative shadow-2xl"
+      }
+    >
       {/* AUTOMATIC WEBRTC ROOM AUDIO RENDERER (MICROPHONE VOICE + SCREEN SHARE AUDIO) */}
       <RoomAudioRenderer volume={isMuted ? 0 : 1} />
 
       {/* LEFT: MAIN STREAMING & VIDEO STAGE */}
-      <div className="flex-1 flex flex-col justify-between lg:h-full h-[400px] sm:h-[480px] bg-background/80 rounded-xl border border-border/40 overflow-hidden relative">
+      <div className="flex-1 min-w-0 w-full flex flex-col justify-between lg:h-full h-auto bg-background/80 rounded-xl border border-border/40 overflow-hidden relative">
         {/* TOP BAR OVERLAY */}
-        <div className="flex items-center justify-between px-6 py-4 bg-gradient-to-b from-background/90 to-transparent z-10">
-          <div className="flex items-center gap-3">
+        <div className="flex items-center justify-between gap-2 px-3 py-2.5 lg:px-6 lg:py-4 bg-gradient-to-b from-background/95 to-background/60 border-b border-border/20 lg:border-b-0 z-10 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             {isLive ? (
-              <Badge className="bg-red-500/20 text-red-500 border-red-500/40 px-3 py-1 text-xs font-bold uppercase tracking-wider animate-pulse flex items-center gap-1.5">
-                <Radio className="w-3.5 h-3.5" /> LIVE
+              <Badge className="bg-red-500/20 text-red-500 border-red-500/40 px-2 sm:px-3 py-0.5 sm:py-1 text-[10px] sm:text-xs font-bold uppercase tracking-wider animate-pulse flex items-center gap-1 shrink-0">
+                <Radio className="w-3 h-3 sm:w-3.5 sm:h-3.5" /> LIVE
               </Badge>
             ) : (
-              <Badge variant="outline" className="text-muted-foreground border-border px-3 py-1 text-xs uppercase">
+              <Badge variant="outline" className="text-muted-foreground border-border px-2 sm:px-3 py-0.5 sm:py-1 text-[10px] sm:text-xs uppercase shrink-0">
                 ENDED
               </Badge>
             )}
 
-            <div>
-              <h2 className="text-lg font-black tracking-tight uppercase text-foreground leading-none">
+            <div className="min-w-0 flex-1">
+              <h2 className="text-sm sm:text-base lg:text-lg font-black tracking-tight uppercase text-foreground leading-tight truncate">
                 {sessionData?.title || "Live Market Broadcast"}
               </h2>
-              <p className="text-xs text-muted-foreground mt-1 flex flex-wrap items-center gap-2">
-                <span>Host: {sessionData?.host?.name || "Trader"}</span>
+              <p className="text-[10px] sm:text-xs text-muted-foreground mt-0.5 flex items-center gap-1.5 truncate">
+                <span className="truncate">Host: {sessionData?.host?.name || "Trader"}</span>
                 {sessionData?.category && (
-                  <span className="bg-primary/10 text-primary px-2 py-0.5 rounded text-[10px] font-bold">
+                  <span className="hidden sm:inline-block bg-primary/10 text-primary px-2 py-0.5 rounded text-[10px] font-bold shrink-0">
                     {sessionData.category}
                   </span>
                 )}
@@ -576,13 +674,13 @@ export function LiveMarketStage({
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2 bg-card border border-border/60 rounded-full px-3 py-1 text-xs text-muted-foreground">
-              <Users className="w-3.5 h-3.5 text-primary" />
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+            <div className="flex items-center gap-1.5 bg-card border border-border/60 rounded-full px-2.5 py-1 text-[11px] sm:text-xs text-muted-foreground">
+              <Users className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-primary" />
               <span className="font-semibold text-foreground">
                 {(remoteParticipants?.length || 0) + 1}
               </span>
-              <span className="text-[10px]">watching</span>
+              <span className="hidden sm:inline text-[10px]">watching</span>
             </div>
 
             {sessionData?.coHosts?.length > 0 && (
@@ -591,24 +689,163 @@ export function LiveMarketStage({
                 {sessionData.coHosts.length} Co-Host{sessionData.coHosts.length > 1 ? "s" : ""}
               </Badge>
             )}
+
+            {/* TELEGRAM-STYLE MOBILE 3-DOTS MENU */}
+            <Popover open={mobileMenuOpen} onOpenChange={setMobileMenuOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="lg:hidden h-8 w-8 rounded-full text-foreground hover:bg-card"
+                  title="Stream Options"
+                >
+                  <MoreVertical className="w-4 h-4" />
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                container={stageRef.current}
+                align="end"
+                className="w-56 p-1.5 bg-card/95 backdrop-blur-xl border border-border/80 shadow-2xl z-[9999] rounded-xl lg:hidden"
+              >
+                <div className="flex flex-col gap-1">
+                  <button
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      toggleFullscreen();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg hover:bg-accent text-left"
+                  >
+                    {isFullscreen ? <Minimize2 className="w-4 h-4 text-primary" /> : <Maximize2 className="w-4 h-4 text-primary" />}
+                    <span>{isFullscreen ? "Exit Fullscreen" : "Fullscreen Stage"}</span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      if (isPseudoFullscreen) {
+                        setIsPseudoFullscreen(false);
+                        setIsFullscreen(false);
+                      }
+                      setIsMinimized(true);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg hover:bg-accent text-left"
+                  >
+                    <Minus className="w-4 h-4 text-primary" />
+                    <span>Minimize Mini-Player</span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      const nextMuted = !isMuted;
+                      setIsMuted(nextMuted);
+                      if (nextMuted) {
+                        streamSFX.playMuteSound();
+                      } else {
+                        streamSFX.playUnmuteSound();
+                      }
+                      setMobileMenuOpen(false);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg hover:bg-accent text-left"
+                  >
+                    {isMuted ? <VolumeX className="w-4 h-4 text-destructive" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
+                    <span>{isMuted ? "Unmute Stream Audio" : "Mute Stream Audio"}</span>
+                  </button>
+
+                  {isHost && (
+                    <button
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        onOpenCoHostModal();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg hover:bg-primary/10 text-primary text-left"
+                    >
+                      <UserCheck className="w-4 h-4" />
+                      <span>Assign Co-Host</span>
+                    </button>
+                  )}
+
+                  <div className="my-1 border-t border-border/50" />
+
+                  {isHostOrCoHost && isLive ? (
+                    <>
+                      <button
+                        onClick={() => {
+                          setMobileMenuOpen(false);
+                          streamSFX.playUserLeaveSound();
+                          leaveSession();
+                          toast.info("You left the stream room. Broadcast remains live for other participants.");
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-lg hover:bg-accent text-muted-foreground text-left"
+                      >
+                        <LogOut className="w-4 h-4" />
+                        <span>Leave Room</span>
+                      </button>
+                      <button
+                        onClick={() => {
+                          setMobileMenuOpen(false);
+                          onEndStream();
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-bold rounded-lg bg-destructive/15 hover:bg-destructive/25 text-destructive text-left"
+                      >
+                        <Square className="w-4 h-4 fill-current" />
+                        <span>End Session</span>
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        streamSFX.playUserLeaveSound();
+                        leaveSession();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 text-xs font-bold rounded-lg bg-destructive/10 hover:bg-destructive/20 text-destructive text-left"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      <span>Leave Stream</span>
+                    </button>
+                  )}
+                </div>
+              </PopoverContent>
+            </Popover>
           </div>
         </div>
 
         {/* CENTER VIDEO STAGE */}
-        <div className="flex-1 relative flex items-center justify-center p-4 overflow-hidden bg-black/40">
+        <div
+          className={`w-full min-w-0 relative flex items-center justify-center p-1.5 sm:p-3 lg:p-4 overflow-hidden bg-black/50 ${
+            isPseudoFullscreen ? "flex-1 min-h-[60vh]" : "h-[220px] sm:h-[320px] lg:h-auto lg:flex-1 lg:min-h-0"
+          }`}
+        >
           {/* SCREEN SHARE PRESENTATION VIEW */}
           {screenShareTrack && screenShareTrack.publication ? (
-            <div className="w-full h-full relative rounded-lg overflow-hidden border border-primary/30 flex items-center justify-center">
+            <div className="w-full h-full min-h-[200px] relative rounded-lg overflow-hidden border border-primary/30 flex items-center justify-center bg-black">
               <VideoTrack trackRef={screenShareTrack} className="w-full h-full object-contain" />
-              <div className="absolute top-3 left-3 bg-background/80 backdrop-blur-md px-3 py-1 rounded border border-border text-xs font-bold text-primary flex items-center gap-1.5">
-                <Monitor className="w-3.5 h-3.5 text-primary animate-pulse" />
-                {screenShareTrack.participant.name}'s Screen Share
+              {!screenShareTrack.publication.track && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/70 backdrop-blur-sm z-10 pointer-events-none">
+                  <Loader2 className="w-7 h-7 text-primary animate-spin" />
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                    Loading Screen Share...
+                  </span>
+                </div>
+              )}
+              <div className="absolute top-2 left-2 sm:top-3 sm:left-3 max-w-[70%] bg-background/80 backdrop-blur-md px-2.5 py-1 rounded border border-border text-[10px] sm:text-xs font-bold text-primary flex items-center gap-1.5 truncate z-10">
+                <Monitor className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-primary animate-pulse shrink-0" />
+                <span className="truncate">{screenShareTrack.participant.name}&apos;s Screen</span>
               </div>
+              {/* Quick 1-tap Fullscreen on video overlay for mobile & desktop */}
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                title={isFullscreen ? "Exit Fullscreen" : "Fullscreen Screen Share"}
+                className="lg:hidden absolute top-2 right-2 w-8 h-8 rounded-lg bg-black/70 backdrop-blur-md border border-white/15 flex items-center justify-center text-white hover:bg-black/90 z-10"
+              >
+                {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+              </button>
             </div>
           ) : cameraTracks.length > 0 && cameraTracks.some((t) => t.publication) ? (
             /* CAMERA TRACKS GRID */
             <div
-              className={`w-full h-full grid gap-4 ${
+              className={`w-full h-full grid gap-2 sm:gap-4 ${
                 cameraTracks.length === 1
                   ? "grid-cols-1"
                   : cameraTracks.length === 2
@@ -619,14 +856,14 @@ export function LiveMarketStage({
               {cameraTracks.map((tRef, idx) => (
                 <div
                   key={tRef.participant.identity + idx}
-                  className="relative w-full h-full bg-card/60 rounded-xl overflow-hidden border border-border/50 flex items-center justify-center group"
+                  className="relative w-full h-full min-h-[180px] bg-card/60 rounded-xl overflow-hidden border border-border/50 flex items-center justify-center group"
                 >
                   {tRef.publication ? (
                     <VideoTrack trackRef={tRef} className="w-full h-full object-cover" />
                   ) : (
                     <div className="flex flex-col items-center gap-2">
-                      <Avatar className="h-16 w-16 border-2 border-primary">
-                        <AvatarFallback className="bg-primary/20 text-primary font-bold text-xl">
+                      <Avatar className="h-14 w-14 sm:h-16 sm:w-16 border-2 border-primary">
+                        <AvatarFallback className="bg-primary/20 text-primary font-bold text-lg sm:text-xl">
                           {tRef.participant.name?.substring(0, 2).toUpperCase() || "TR"}
                         </AvatarFallback>
                       </Avatar>
@@ -635,7 +872,7 @@ export function LiveMarketStage({
                       </span>
                     </div>
                   )}
-                  <div className="absolute bottom-3 left-3 bg-black/70 backdrop-blur-sm px-2.5 py-1 rounded text-xs font-bold text-white flex items-center gap-1.5">
+                  <div className="absolute bottom-2 left-2 sm:bottom-3 sm:left-3 bg-black/70 backdrop-blur-sm px-2.5 py-1 rounded text-[11px] sm:text-xs font-bold text-white flex items-center gap-1.5">
                     {tRef.participant.identity === localParticipant.identity ? "You" : tRef.participant.name}
                   </div>
                 </div>
@@ -643,21 +880,21 @@ export function LiveMarketStage({
             </div>
           ) : (
             /* OFFLINE / WAITING STAGE DISPLAY */
-            <div className="flex flex-col items-center justify-center text-center space-y-4 max-w-md p-8">
+            <div className="flex flex-col items-center justify-center text-center space-y-3 sm:space-y-4 max-w-md p-4 sm:p-8">
               <div className="relative">
-                <div className="w-20 h-20 rounded-full bg-primary/10 border border-primary/30 flex items-center justify-center animate-pulse">
-                  <Radio className="w-10 h-10 text-primary" />
+                <div className="w-14 h-14 sm:w-20 sm:h-20 rounded-full bg-primary/10 border border-primary/30 flex items-center justify-center animate-pulse">
+                  <Radio className="w-7 h-7 sm:w-10 sm:h-10 text-primary" />
                 </div>
-                <div className="absolute -top-1 -right-1 w-6 h-6 rounded-full bg-primary flex items-center justify-center text-primary-foreground font-black text-xs">
+                <div className="absolute -top-1 -right-1 w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-primary flex items-center justify-center text-primary-foreground font-black text-[10px] sm:text-xs">
                   Pro
                 </div>
               </div>
 
               <div>
-                <h3 className="text-xl font-bold uppercase tracking-tight text-foreground">
+                <h3 className="text-base sm:text-xl font-bold uppercase tracking-tight text-foreground">
                   Waiting for Host Video / Screen Share
                 </h3>
-                <p className="text-xs text-muted-foreground mt-2 leading-relaxed">
+                <p className="text-[11px] sm:text-xs text-muted-foreground mt-1.5 sm:mt-2 leading-relaxed">
                   The session is live! Audio and real-time order flow streams will play automatically as hosts begin broadcasting.
                 </p>
               </div>
@@ -665,11 +902,142 @@ export function LiveMarketStage({
           )}
         </div>
 
-        {/* BOTTOM CONTROLS TOOLBAR */}
-        <div className="px-6 py-4 bg-gradient-to-t from-background to-background/90 border-t border-border/40 flex flex-wrap items-center justify-between gap-4 z-10">
+        {/* MOBILE TELEGRAM-STYLE CONTROLS BAR (< lg) */}
+        <div className="flex flex-wrap lg:hidden items-center justify-between gap-1.5 px-2 py-2 bg-background/95 border-t border-border/40 w-full min-w-0 z-10">
+          <div className="flex items-center gap-1 min-w-0">
+            <Button
+              variant={isMicOn ? "default" : "destructive"}
+              size="sm"
+              onClick={toggleMic}
+              disabled={!isLive || isMicLoading}
+              className="rounded-full h-8 px-2 text-[11px] font-bold gap-1 shrink-0"
+              title={isMicOn ? "Mute Mic" : "Unmute Mic"}
+            >
+              {isMicLoading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : isMicOn ? (
+                <Mic className="w-3.5 h-3.5" />
+              ) : (
+                <MicOff className="w-3.5 h-3.5" />
+              )}
+              <span>{isMicOn ? "Mic" : "Muted"}</span>
+            </Button>
+
+            <Button
+              variant={isCamOn ? "default" : "secondary"}
+              size="sm"
+              onClick={toggleCam}
+              disabled={!isLive || isCamLoading}
+              className="rounded-full h-8 px-2 text-[11px] font-bold gap-1 shrink-0"
+              title={isCamOn ? "Turn Camera Off" : "Turn Camera On"}
+            >
+              {isCamLoading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : isCamOn ? (
+                <VideoIcon className="w-3.5 h-3.5 text-primary" />
+              ) : (
+                <VideoOff className="w-3.5 h-3.5" />
+              )}
+              <span>Cam</span>
+            </Button>
+
+            {isHostOrCoHost ? (
+              <Button
+                variant={isScreenSharing ? "default" : "outline"}
+                size="sm"
+                onClick={toggleScreenShare}
+                disabled={!isLive}
+                className={`rounded-full h-8 px-2 text-[11px] font-bold gap-1 shrink-0 ${
+                  isScreenSharing ? "bg-emerald-600 hover:bg-emerald-700 text-white" : ""
+                }`}
+                title={isScreenSharing ? "Stop Screen Share" : "Share Screen"}
+              >
+                {isScreenSharing ? <MonitorOff className="w-3.5 h-3.5" /> : <Monitor className="w-3.5 h-3.5 text-emerald-400" />}
+                <span>{isScreenSharing ? "Stop" : "Share"}</span>
+              </Button>
+            ) : (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => {
+                  const nextMuted = !isMuted;
+                  setIsMuted(nextMuted);
+                  if (nextMuted) {
+                    streamSFX.playMuteSound();
+                  } else {
+                    streamSFX.playUnmuteSound();
+                  }
+                }}
+                title={isMuted ? "Unmute Audio" : "Mute Audio"}
+                className="rounded-full h-8 w-8 text-muted-foreground hover:text-foreground shrink-0 border border-border/50"
+              >
+                {isMuted ? <VolumeX className="w-3.5 h-3.5 text-destructive" /> : <Volume2 className="w-3.5 h-3.5 text-emerald-400" />}
+              </Button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <Button
+              variant={mobilePanel === "chat" ? "default" : "outline"}
+              size="sm"
+              onClick={() => toggleMobilePanel("chat")}
+              className="rounded-full h-8 px-2 text-[11px] font-bold gap-1 relative shrink-0"
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>Chat</span>
+              {unreadChatCount > 0 ? (
+                <span className="ml-0.5 px-1 py-0 rounded-full bg-red-500 text-white text-[9px] font-black">
+                  {unreadChatCount}
+                </span>
+              ) : (
+                <span className="text-[10px] opacity-75">({messages.length})</span>
+              )}
+            </Button>
+
+            <Button
+              variant={mobilePanel === "participants" ? "default" : "outline"}
+              size="sm"
+              onClick={() => toggleMobilePanel("participants")}
+              className="rounded-full h-8 px-2 text-[11px] font-bold gap-1 shrink-0"
+              title="Participants"
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>{(remoteParticipants?.length || 0) + 1}</span>
+            </Button>
+          </div>
+        </div>
+
+        {/* MOBILE 1-TAP CHAT TEASER STRIP (VISIBLE WHEN CHAT/USERS COLLAPSED) */}
+        {mobilePanel === "none" && (
+          <button
+            type="button"
+            onClick={() => toggleMobilePanel("chat")}
+            className="lg:hidden w-full px-3 py-2 border-t border-border/30 bg-card/40 hover:bg-card/70 flex items-center justify-between gap-2 text-left transition-colors"
+          >
+            <div className="flex items-center gap-2 min-w-0 flex-1">
+              <MessageSquare className="w-3.5 h-3.5 text-primary shrink-0" />
+              {latestMessage ? (
+                <p className="text-[11px] text-muted-foreground truncate">
+                  <span className="font-bold text-foreground">{latestMessage.sender}: </span>
+                  {latestMessage.text}
+                </p>
+              ) : (
+                <span className="text-[11px] text-muted-foreground truncate">
+                  Tap to open Live Chat ({messages.length})...
+                </span>
+              )}
+            </div>
+            <span className="text-[10px] font-black uppercase text-primary shrink-0">
+              Open Chat
+            </span>
+          </button>
+        )}
+
+        {/* DESKTOP BOTTOM CONTROLS TOOLBAR (UNCHANGED FOR >= lg) */}
+        <div className="hidden lg:flex px-6 py-4 bg-gradient-to-t from-background to-background/90 border-t border-border/40 flex-wrap items-center justify-between gap-4 z-10">
           {/* LEFT CONTROLS: HOST / COHOST TOOLS */}
           {isHostOrCoHost ? (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 variant={isMicOn ? "default" : "destructive"}
                 size="sm"
@@ -730,7 +1098,7 @@ export function LiveMarketStage({
             </div>
           ) : (
             /* VIEWERS CONTROLS - Now with Mic and Camera options, but NO Screen Share */
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 variant={isMicOn ? "default" : "destructive"}
                 size="sm"
@@ -773,7 +1141,7 @@ export function LiveMarketStage({
           )}
 
           {/* RIGHT CONTROLS: SESSION MANAGEMENT */}
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="ghost"
               size="icon"
@@ -875,35 +1243,52 @@ export function LiveMarketStage({
         </div>
       </div>
 
-      {/* RIGHT: LIVE CHAT & AUDIENCE PANEL */}
-      {/* RIGHT SIDEBAR: LIVE CHAT & PARTICIPANTS */}
-      {showSidebar && (
-        <div className="w-full lg:w-80 lg:h-full h-[400px] shrink-0 bg-background/90 rounded-xl border border-border/40 flex flex-col justify-between overflow-hidden shadow-lg">
-          {/* TABS HEADER */}
-          <div className="flex border-b border-border/40 bg-card/20">
-            <button
-              onClick={() => setActiveTab("chat")}
-              className={`flex-1 py-3 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 border-b-2 transition-all ${
-                activeTab === "chat"
-                  ? "border-primary text-primary bg-primary/5"
-                  : "border-transparent text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <MessageSquare className="w-3.5 h-3.5" />
-              <span>Chat ({messages.length})</span>
-            </button>
-            <button
-              onClick={() => setActiveTab("participants")}
-              className={`flex-1 py-3 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 border-b-2 transition-all ${
-                activeTab === "participants"
-                  ? "border-primary text-primary bg-primary/5"
-                  : "border-transparent text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <Users className="w-3.5 h-3.5" />
-              <span>Users ({(remoteParticipants?.length || 0) + 1})</span>
-            </button>
-          </div>
+      {/* RIGHT SIDEBAR: LIVE CHAT & PARTICIPANTS (Desktop: toggleable via showSidebar; Mobile: toggleable via mobilePanel) */}
+      <div
+        className={`w-full lg:w-80 lg:h-full h-[360px] shrink-0 bg-background/90 rounded-xl border border-border/40 flex-col justify-between overflow-hidden shadow-lg ${
+          showSidebar ? "lg:flex" : "lg:hidden"
+        } ${mobilePanel !== "none" ? "flex" : "hidden"}`}
+      >
+        {/* TABS HEADER */}
+        <div className="flex border-b border-border/40 bg-card/20 items-center">
+          <button
+            onClick={() => {
+              setActiveTab("chat");
+              setUnreadChatCount(0);
+              if (mobilePanel !== "none") setMobilePanel("chat");
+            }}
+            className={`flex-1 py-3 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 border-b-2 transition-all ${
+              activeTab === "chat"
+                ? "border-primary text-primary bg-primary/5"
+                : "border-transparent text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            <span>Chat ({messages.length})</span>
+          </button>
+          <button
+            onClick={() => {
+              setActiveTab("participants");
+              if (mobilePanel !== "none") setMobilePanel("participants");
+            }}
+            className={`flex-1 py-3 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 border-b-2 transition-all ${
+              activeTab === "participants"
+                ? "border-primary text-primary bg-primary/5"
+                : "border-transparent text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span>Users ({(remoteParticipants?.length || 0) + 1})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobilePanel("none")}
+            title="Close Panel"
+            className="lg:hidden px-3 py-3 text-muted-foreground hover:text-foreground"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
 
           {/* TAB CONTENT: CHAT */}
           {activeTab === "chat" && (
@@ -1103,7 +1488,6 @@ export function LiveMarketStage({
             </div>
           )}
         </div>
-      )}
     </div>
   );
 }

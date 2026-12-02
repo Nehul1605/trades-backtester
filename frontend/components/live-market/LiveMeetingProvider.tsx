@@ -11,7 +11,7 @@ import React, {
 import { useSession } from "next-auth/react";
 import { usePathname, useRouter } from "next/navigation";
 import { LiveKitRoom } from "@livekit/components-react";
-import { Room, RoomEvent, DisconnectReason, VideoPresets, ScreenSharePresets } from "livekit-client";
+import { Room, RoomEvent, DisconnectReason, VideoPresets, ScreenSharePresets, getLogger, LoggerNames } from "livekit-client";
 import { toast } from "sonner";
 import { MiniPlayer } from "./MiniPlayer";
 import { streamSFX } from "@/lib/soundEffects";
@@ -95,6 +95,36 @@ export function LiveMeetingProvider({
       setCurrentUserStatus((session.user as any).status || "pending");
     }
   }, [session]);
+
+  // Suppress benign WebRTC SCTP DataChannel teardown race logs ("User-Initiated Abort")
+  // when a live room is closed or destroyed remotely.
+  useEffect(() => {
+    try {
+      const engineLogger = getLogger(LoggerNames.Engine) as any;
+      if (engineLogger && !engineLogger.__ttpAbortPatched) {
+        const origFactory = engineLogger.methodFactory;
+        engineLogger.methodFactory = (methodName: string, logLevel: any, loggerName: string) => {
+          const rawMethod = origFactory(methodName, logLevel, loggerName);
+          return (...args: any[]) => {
+            const firstMsg = typeof args[0] === "string" ? args[0] : "";
+            if (
+              methodName === "error" &&
+              (firstMsg.includes("User-Initiated Abort") ||
+                firstMsg.includes("DataChannel error on lossy") ||
+                firstMsg.includes("DataChannel error on reliable"))
+            ) {
+              return;
+            }
+            rawMethod(...args);
+          };
+        };
+        engineLogger.setLevel(engineLogger.getLevel());
+        engineLogger.__ttpAbortPatched = true;
+      }
+    } catch {
+      // Safe fallback
+    }
+  }, []);
 
   const roomRef = useRef<Room | null>(null);
   const userToken = (session?.user as any)?.accessToken;
@@ -248,7 +278,11 @@ export function LiveMeetingProvider({
       setIsConnected(false);
 
       if (roomRef.current) {
-        roomRef.current.disconnect();
+        try {
+          await roomRef.current.disconnect();
+        } catch {
+          // Ignore disconnect cleanup error
+        }
         roomRef.current = null;
       }
 
@@ -282,6 +316,7 @@ export function LiveMeetingProvider({
           publishDefaults: {
             simulcast: true,
             videoCodec: "vp8",
+            backupCodec: true,
             degradationPreference: "maintain-resolution",
             screenShareEncoding: {
               maxBitrate: 4_000_000, // 4 Mbps for crisp trading charts & text
@@ -289,6 +324,7 @@ export function LiveMeetingProvider({
               priority: "high",
             },
             screenShareSimulcastLayers: [
+              ScreenSharePresets.h360fps15,
               ScreenSharePresets.h720fps15,
             ],
           },
@@ -399,9 +435,21 @@ export function LiveMeetingProvider({
   // End stream
   const handleEndStream = useCallback(async () => {
     if (!activeSession?._id || !userToken) return;
+    const sessionId = activeSession._id;
+    const activeRoom = roomRef.current;
     try {
+      // Gracefully disconnect WebRTC DataChannels/tracks before server deletes room
+      if (activeRoom) {
+        roomRef.current = null;
+        try {
+          await activeRoom.disconnect();
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+
       const res = await fetch(
-        `${BACKEND_URL}/api/live-sessions/${activeSession._id}/end`,
+        `${BACKEND_URL}/api/live-sessions/${sessionId}/end`,
         {
           method: "POST",
           headers: { Authorization: `Bearer ${userToken}` },
